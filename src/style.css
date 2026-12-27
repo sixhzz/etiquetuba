@@ -164,3 +164,30 @@ aside {
 #zoom { border: 0; padding: 0; border-radius: 8px; background: #fff; cursor: zoom-out; }
 #zoom::backdrop { background: rgb(23 50 74 / .72); }
 #zoom img { display: block; max-width: 92vw; max-height: 92vh; }
+
+/* Tamanhos da pessoa, ajuste fino e perguntas */
+.mine { margin-top: 8px; }
+.mine [aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+#adjust { width: 100%; margin-top: 8px; padding: 0 6px; font-size: 13px; }
+.done { margin: 0 0 8px; text-align: center; color: #1b6b3a; font-weight: 600; }
+#ask, #setup {
+  border: 0;
+  border-radius: 10px;
+  padding: 24px;
+  color: var(--ink);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+#ask::backdrop, #setup::backdrop { background: rgb(23 50 74 / .72); }
+#ask { max-width: 480px; }
+#ask p { margin: 0 0 20px; font-size: 17px; }
+#ask .row, .row.end { justify-content: flex-end; }
+#setup { width: min(800px, 94vw); max-height: 94vh; overflow: auto; }
+#setup h2 { font-size: 22px; }
+#setup form > p { margin: 6px 0 16px; color: var(--soft); }
+#profiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
+fieldset { min-width: 0; margin: 0; padding: 10px 14px 14px; border: 1px solid var(--liner-line); border-radius: 8px; }
+fieldset p { margin: 6px 0 0; color: var(--soft); font-size: 13px; }
+legend { padding: 0 6px; font-weight: 600; }
+fieldset label { display: block; margin-top: 8px; color: var(--soft); font-size: 13px; }
+fieldset input, fieldset select { width: 100%; color: var(--ink); }

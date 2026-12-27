@@ -14,6 +14,12 @@ Aplicativo de Windows que transforma etiquetas ZPL (arquivos TXT ou ZPL) em PDF,
 2. Embaixo de cada uma aparece quantas vezes imprimir, lido do comando `^PQ`. Dá pra mudar a quantidade ali mesmo e imprimir só aquela etiqueta.
 3. Para todas de uma vez, clique em Imprimir tudo, Salvar PDF ou Salvar imagem. A quantidade vai no nome do arquivo salvo.
 
+## Tamanhos e impressoras
+
+Em "Ajustar tamanhos e impressoras" dá pra guardar as medidas da etiqueta grande e da pequena, escolher uma impressora pra cada uma e corrigir a posição, o tamanho e o giro da impressão no rolo.
+
+O que já foi enviado pra impressora fica marcado com ✓ enquanto o arquivo estiver aberto. Acima de 100 etiquetas, o app pergunta antes de imprimir.
+
 ## Mexer no código
 
 ```powershell

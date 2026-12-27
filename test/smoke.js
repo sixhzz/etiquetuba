@@ -22,7 +22,7 @@ app.whenReady().then(async () => {
     const win = BrowserWindow.getAllWindows()[0];
     win.webContents.on('console-message', (e) => console.log('console:', e.message));
     const js = (code) => win.webContents.executeJavaScript(code);
-    const shot = async (name) => fs.writeFileSync(path.join(out, name), (await win.webContents.capturePage()).toPNG());
+    const shot = async (name) => { await sleep(400); fs.writeFileSync(path.join(out, name), (await win.webContents.capturePage()).toPNG()); };
     const until = async (code) => {
       for (let i = 0; i < 150; i++) { if (await js(code)) return; await sleep(200); }
       throw new Error(`esperou demais: ${code}`);
@@ -79,6 +79,10 @@ app.whenReady().then(async () => {
         });
       };
       await js(`document.getElementById('layout').value = '${layout}'; document.getElementById('toast').className = ''; document.getElementById('print').click()`);
+      // Da segunda vez em diante, tudo já está marcado como impresso.
+      await until("document.getElementById('toast').className !== '' || document.getElementById('ask').open");
+      assert.equal(await js("document.getElementById('ask').open"), layout !== 'exact');
+      if (layout !== 'exact') await js("[...document.querySelectorAll('#ask button')].at(-1).click()");
       await until("document.getElementById('toast').className !== ''");
       proto.print = original;
       console.log('print', layout, await js("document.getElementById('toast').textContent"), JSON.stringify(jobs));
@@ -134,6 +138,122 @@ app.whenReady().then(async () => {
     assert.equal(suggested, 'trinta - imprimir 14x.pdf');
     await js("(() => { const r = document.getElementById('repeat'); r.value = 'one'; r.dispatchEvent(new Event('change')); })()");
     assert.deepEqual(await qtys(), ['Imprimir 1x']);
+
+    // Tamanhos salvos, uma impressora pra cada um e ajuste fino.
+    proto.getPrintersAsync = async () => [{ name: 'Rolo A' }, { name: 'Rolo B' }];
+    const click = (sel) => js(`document.querySelector('${sel}').click()`);
+    await js(`(() => { document.getElementById('clear').click();
+      const r = document.getElementById('repeat'); r.value = 'file'; r.dispatchEvent(new Event('change'));
+      for (const n of ['Rolo A', 'Rolo B']) document.getElementById('printer').append(new Option(n, n)); })()`);
+    await drop([['misturado.txt', [...Buffer.from(mixed)]]]);
+    await sleep(500);
+    await until(ready);
+    await click('#small');
+    assert.equal(await js("document.getElementById('setup').open"), true);
+    const fill = (values) => js(`for (const [n, v] of Object.entries(${JSON.stringify(values)})) {
+      const i = document.querySelector('[name="' + n + '"]'); i.value = v; i.dispatchEvent(new Event('input')); }`);
+    await fill({ 'big-w': 101 });
+    await click('#setup .primary');
+    assert.equal(await js("document.getElementById('setup').open"), true, 'medida pela metade não salva');
+    await fill({ 'big-w': 101, 'big-h': 150, 'big-printer': 'Rolo A', 'small-w': 60, 'small-h': 40, 'small-printer': 'Rolo B',
+      'small-dx': 3, 'small-dy': -2, 'small-scale': 90, 'small-rotate': '90' });
+    await shot('7-ajustes.png');
+    await click('#setup .primary');
+    await sleep(300);
+    await until(ready);
+    const sizes = () => js("[...document.querySelectorAll('figure span')].map((s) => s.textContent)");
+    assert.deepEqual(await sizes(), ['10 × 15 cm · Grande', '6 × 4 cm · Pequena']);
+
+    let jobs = [];
+    let failOn = 0;
+    proto.print = function (options, done) {
+      if (jobs.push({ options }) === failOn) return done(false, 'sem papel');
+      const job = jobs.at(-1);
+      this.executeJavaScript("[document.images.length, document.images[0].getAttribute('style')]")
+        .then(async (v) => {
+          job.sheet = v;
+          fs.writeFileSync(path.join(out, 'ajuste-' + options.deviceName + '.pdf'), await this.printToPDF({ preferCSSPageSize: true }));
+          done(true, '');
+        });
+    };
+    const clearToast = () => js("document.getElementById('toast').className = ''");
+    const toasted = () => until("document.getElementById('toast').className !== ''");
+    const marks = () => js("[...document.querySelectorAll('figure')].map((f) => f.querySelector('.done')?.textContent || '')");
+
+    // A segunda impressora falha: só a primeira fica marcada, e depois saem só as que faltam.
+    failOn = 2;
+    await clearToast();
+    await click('#print');
+    await toasted();
+    console.log(await js("document.getElementById('toast').textContent"));
+    assert.deepEqual(await marks(), ['✓ Impressa 2x', '']);
+    failOn = 0;
+    jobs = [];
+    await clearToast();
+    await click('#print');
+    await until("document.getElementById('ask').open");
+    await shot('8-pergunta.png');
+    await js("[...document.querySelectorAll('#ask button')].at(-1).click()");
+    await toasted();
+    assert.deepEqual(await marks(), ['✓ Impressa 2x', '✓ Impressa 4x']);
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].options.deviceName, 'Rolo B');
+    assert.deepEqual(jobs[0].options.pageSize, { width: 40000, height: 60000 });
+    assert.deepEqual(jobs[0].sheet, [4, 'left:-4mm;top:10mm;width:54mm;height:36mm;transform:rotate(90deg)']);
+    await shot('9-impressa.png');
+
+    // Imprimir de novo só uma soma na marca, e a marca fica mesmo trocando o tamanho.
+    jobs = [];
+    await clearToast();
+    await click('.qty');
+    await toasted();
+    assert.equal(jobs[0].options.deviceName, 'Rolo A');
+    assert.deepEqual(jobs[0].options.pageSize, { width: 100000, height: 150000 });
+    await click('#small');
+    await sleep(500);
+    await until(ready);
+    assert.deepEqual(await sizes(), ['6 × 4 cm · Pequena', '6 × 4 cm · Pequena']);
+    assert.deepEqual(await marks(), ['✓ Impressa 4x', '✓ Impressa 4x']);
+
+    // Mais de 100 pergunta; cancelar não imprime. 100 passa direto.
+    const setQty = (n) => js(`(() => { const i = document.querySelector('.stepper input'); i.value = '${n}'; i.dispatchEvent(new Event('input')); })()`);
+    jobs = [];
+    await setQty(101);
+    await click('.qty');
+    await until("document.getElementById('ask').open");
+    await click('#ask button');
+    await sleep(300);
+    assert.equal(jobs.length, 0);
+    await setQty(100);
+    await clearToast();
+    await click('.qty');
+    await toasted();
+    assert.equal(jobs[0].sheet[0], 100);
+
+    // Impressora que sumiu: avisa e não manda nada.
+    proto.getPrintersAsync = async () => [{ name: 'Rolo A' }];
+    jobs = [];
+    await clearToast();
+    await click('.qty');
+    await toasted();
+    assert.match(await js("document.getElementById('toast').textContent"), /Não achei a impressora "Rolo B"/);
+    assert.equal(jobs.length, 0);
+
+    // O que foi salvo volta ao abrir de novo; apagar as medidas volta pro automático.
+    win.webContents.reload();
+    await sleep(2000);
+    assert.equal(await js("document.getElementById('size').value"), 'small');
+    await click('#example');
+    await sleep(500);
+    await until(ready);
+    assert.deepEqual(await sizes(), ['6 × 4 cm · Pequena']);
+    await click('#adjust');
+    await fill({ 'small-w': '', 'small-h': '' });
+    await click('#setup .primary');
+    await sleep(500);
+    await until(ready);
+    assert.equal(await js("document.getElementById('size').value"), 'auto');
+    assert.deepEqual(await sizes(), ['10 × 15 cm · Grande']);
 
     win.setSize(820, 600);
     await sleep(400);

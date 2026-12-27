@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { renderZpl } = require('./render');
-const { buildSheet } = require('./sheet');
+const { buildSheet, paperSize } = require('./sheet');
 
 let win;
 let uiReady = false;
@@ -48,7 +48,7 @@ async function withSheet(labels, layout, use) {
     // "times" repete a etiqueta nas folhas sem gravar a imagem de novo.
     const placed = labels.flatMap((l, i) => {
       fs.writeFileSync(path.join(dir, `${i}.png`), Buffer.from(l.png, 'base64'));
-      return Array.from({ length: l.times || 1 }, () => ({ w: l.w, h: l.h, file: `${i}.png` }));
+      return Array.from({ length: l.times || 1 }, () => ({ w: l.w, h: l.h, adjust: l.adjust, file: `${i}.png` }));
     });
     const file = path.join(dir, 'folha.html');
     fs.writeFileSync(file, buildSheet(placed, layout));
@@ -82,29 +82,44 @@ ipcMain.handle('printers', async () => {
   return list.map((p) => ({ name: p.name, label: p.displayName || p.name }));
 });
 
+// Devolve quais etiquetas foram pra impressora, mesmo quando para no meio.
 ipcMain.handle('print', async (_e, labels, { layout, printer }) => {
-  const base = {
-    silent: Boolean(printer),
-    printBackground: true,
-    margins: { marginType: 'none' },
-    ...(printer ? { deviceName: printer } : {}),
-  };
-  if (layout !== 'exact') {
-    return withSheet(labels, layout, (c) => printContents(c, { ...base, pageSize: 'A4' }));
-  }
-  // Um trabalho de impressão só aceita um tamanho de papel: separa por tamanho.
+  // Um trabalho de impressão só aceita uma impressora e um tamanho de papel: separa por eles.
   const groups = new Map();
-  for (const l of labels) {
-    const key = `${l.w}x${l.h}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(l);
+  labels.forEach((l, i) => {
+    const exact = layout === 'exact';
+    const paper = exact ? paperSize(l) : null;
+    const deviceName = (exact && l.printer) || printer;
+    const key = JSON.stringify([deviceName, paper]);
+    if (!groups.has(key)) groups.set(key, { deviceName, paper, labels: [], indexes: [] });
+    groups.get(key).labels.push(l);
+    groups.get(key).indexes.push(i);
+  });
+
+  const known = new Set((await win.webContents.getPrintersAsync()).map((p) => p.name));
+  for (const { deviceName } of groups.values()) {
+    if (deviceName && !known.has(deviceName)) {
+      return { sent: [], error: `Não achei a impressora "${deviceName}". Veja se ela está ligada ou escolha outra.` };
+    }
   }
-  for (const group of groups.values()) {
-    const pageSize = { width: Math.round(group[0].w * 1000), height: Math.round(group[0].h * 1000) };
-    const ok = await withSheet(group, layout, (c) => printContents(c, { ...base, pageSize }));
-    if (!ok) return false;
+
+  const sent = [];
+  for (const { deviceName, paper, labels: list, indexes } of groups.values()) {
+    const options = {
+      silent: Boolean(deviceName),
+      printBackground: true,
+      margins: { marginType: 'none' },
+      ...(deviceName ? { deviceName } : {}),
+      pageSize: paper ? { width: Math.round(paper.w * 1000), height: Math.round(paper.h * 1000) } : 'A4',
+    };
+    try {
+      if (!(await withSheet(list, layout, (c) => printContents(c, options)))) return { sent, canceled: true };
+    } catch (e) {
+      return { sent, error: e.message };
+    }
+    sent.push(...indexes);
   }
-  return true;
+  return { sent };
 });
 
 // Não sobrescreve nada quando salva vários arquivos numa pasta.

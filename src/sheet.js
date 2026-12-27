@@ -13,15 +13,28 @@ function img(label, box) {
   return `<img src="${label.file}" style="left:${mm(left)};top:${mm(top)};width:${mm(w)};height:${mm(h)}">`;
 }
 
+// Papel que sai da impressora: girando de lado, a largura vira altura.
+const paperSize = (l) => (l.adjust?.rotate % 180 ? { w: l.h, h: l.w } : { w: l.w, h: l.h });
+
+// Ajuste fino do rolo: tamanho em %, giro e deslocamento em relação ao centro do papel.
+function adjusted(l, paper) {
+  const { dx = 0, dy = 0, scale = 100, rotate = 0 } = l.adjust || {};
+  const w = (l.w * scale) / 100;
+  const h = (l.h * scale) / 100;
+  const turn = rotate ? `;transform:rotate(${rotate}deg)` : '';
+  return `<img src="${l.file}" style="left:${mm((paper.w - w) / 2 + dx)};top:${mm((paper.h - h) / 2 + dy)};width:${mm(w)};height:${mm(h)}${turn}">`;
+}
+
 function buildSheet(labels, layout) {
   const pages = [];
   const rules = new Map();
 
   if (layout === 'exact') {
     labels.forEach((l) => {
-      const key = `${l.w}x${l.h}`;
-      if (!rules.has(key)) rules.set(key, { name: `p${rules.size}`, w: l.w, h: l.h });
-      pages.push({ ...rules.get(key), body: img(l, { x: 0, y: 0, w: l.w, h: l.h }) });
+      const paper = paperSize(l);
+      const key = `${paper.w}x${paper.h}`;
+      if (!rules.has(key)) rules.set(key, { name: `p${rules.size}`, ...paper });
+      pages.push({ ...rules.get(key), body: adjusted(l, paper) });
     });
   } else {
     rules.set('a4', { name: 'a4', ...A4 });
@@ -55,4 +68,4 @@ img{position:absolute;display:block;image-rendering:pixelated}
 </style>${html}`;
 }
 
-module.exports = { buildSheet };
+module.exports = { buildSheet, paperSize };

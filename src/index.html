@@ -43,6 +43,10 @@
       <option value="60x40">6 × 4 cm</option>
       <option value="custom">Outro tamanho…</option>
     </select>
+    <div class="pair mine">
+      <button id="big">Grande</button>
+      <button id="small">Pequena</button>
+    </div>
     <div id="custom" class="pair" hidden>
       <label>Largura (mm)<input id="cw" type="number" min="10" max="400" value="100"></label>
       <label>Altura (mm)<input id="ch" type="number" min="10" max="600" value="150"></label>
@@ -70,6 +74,7 @@
   <div class="field">
     <label for="printer">Impressora</label>
     <select id="printer"><option value="">Escolher na hora</option></select>
+    <button id="adjust">Ajustar tamanhos e impressoras</button>
   </div>
 
   <div class="field">
@@ -92,6 +97,18 @@
 <div id="veil" aria-hidden="true"><span>Pode soltar</span></div>
 <div id="toast" role="status"></div>
 <dialog id="zoom"><img alt="Etiqueta ampliada"></dialog>
+<dialog id="ask"><p></p><div class="row"></div></dialog>
+<dialog id="setup">
+  <form method="dialog">
+    <h2>Tamanhos e impressoras</h2>
+    <p>Meça a etiqueta com uma régua. O ajuste vale pra impressão no rolo, não muda o PDF nem a folha A4.</p>
+    <div id="profiles"></div>
+    <div class="row end">
+      <button type="button" id="setup-cancel">Cancelar</button>
+      <button class="primary">Salvar</button>
+    </div>
+  </form>
+</dialog>
 <input id="file" type="file" accept=".txt,.zpl,.prn" multiple hidden>
 <script src="app.js"></script>
 </body>

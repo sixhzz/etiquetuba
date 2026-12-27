@@ -1,6 +1,8 @@
 const $ = (id) => document.getElementById(id);
 const DEFAULT_SIZE = { w: 100, h: 150 };
 const MAX_COPIES = 9999;
+const CONFIRM_ABOVE = 100; // acima disso, pergunta antes de imprimir
+const NEAR = 3; // mm de diferença pra ainda ser o mesmo tamanho de etiqueta
 const SAVED = ['size', 'cw', 'ch', 'dpmm', 'layout', 'printer', 'repeat'];
 
 const EXAMPLE = `^XA^CI28^PW800^LL1200
@@ -56,12 +58,26 @@ const quantities = (text, count) =>
     return all.length ? Math.max(1, Number(all.at(-1)[1])) : 1;
   }));
 
+// Tamanhos da pessoa. "other" guarda o ajuste das etiquetas que não são nem grande nem pequena.
+const PROFILES = { big: 'Grande', small: 'Pequena', other: 'Outros tamanhos' };
+const NO_ADJUST = { dx: 0, dy: 0, scale: 100, rotate: 0 };
+let profiles = { big: {}, small: {}, other: {} };
+
+function profileOf(label) {
+  const off = (p) => Math.max(Math.abs(p.w - label.w), Math.abs(p.h - label.h));
+  const [best] = ['big', 'small']
+    .filter((id) => profiles[id].w && off(profiles[id]) <= NEAR)
+    .sort((a, b) => off(profiles[a]) - off(profiles[b]));
+  return best || 'other';
+}
+
 const clamp = (v, max, fallback) => (v >= 10 && v <= max ? v : fallback);
 
 // Tamanho escolhido na tela, ou null quando é pra ler do arquivo.
 function chosenSize(file) {
   const choice = file.size || $('size').value;
   if (choice === 'auto') return null;
+  if (choice in PROFILES) return { w: profiles[choice].w, h: profiles[choice].h };
   if (choice === 'custom') {
     return {
       w: clamp(Number($('cw').value), 400, DEFAULT_SIZE.w),
@@ -106,7 +122,7 @@ async function renderFile(file) {
   // O que a pessoa mudou continua valendo quando o tamanho ou a resolução mudam.
   return labels
     .filter((l) => !file.removed.has(l.index))
-    .map((l) => ({ ...l, want: file.wants.get(l.index) }));
+    .map((l) => ({ ...l, want: file.wants.get(l.index), log: file.printed }));
 }
 
 const allLabels = () => files.flatMap((f) => f.labels);
@@ -135,7 +151,7 @@ async function convert(file) {
 }
 
 function add(name, text) {
-  const file = { id: nextId++, name, text, labels: [], error: null, wants: new Map(), removed: new Set() };
+  const file = { id: nextId++, name, text, labels: [], error: null, wants: new Map(), printed: new Map(), removed: new Set() };
   files.push(file);
   convert(file);
 }
@@ -197,7 +213,10 @@ function quantityBox(file, label) {
   more.setAttribute('aria-label', 'Aumentar quantidade');
   print.onclick = () => run(() => printLabels([label]));
   show();
-  return el('div', { className: 'quantity' }, print,
+  const done = file.printed.get(label.index);
+  return el('div', { className: 'quantity' },
+    ...(done ? [el('p', { className: 'done', textContent: `✓ Impressa ${done.count}x`, title: `Enviada pra impressora às ${done.at}` })] : []),
+    print,
     el('div', { className: 'stepper' }, less, input, more),
     el('p', {
       className: label.qty ? 'pq' : 'pq unknown',
@@ -248,7 +267,7 @@ function draw() {
           el('figcaption', {},
             el('div', {},
               el('b', { textContent: title, title: f.name }),
-              el('span', { textContent: `${cm(l.w)} × ${cm(l.h)} cm` }),
+              el('span', { textContent: `${cm(l.w)} × ${cm(l.h)} cm${profileOf(l) === 'other' ? '' : ` · ${PROFILES[profileOf(l)]}`}` }),
               sizePicker(f)),
             remove));
       })
@@ -312,16 +331,64 @@ const pngJobs = () =>
     }))
   );
 
-async function printLabels(list) {
-  const labels = list.map((l) => ({ png: l.png, w: l.w, h: l.h, times: times(l) }));
-  const sent = await window.api.print(labels, { layout: $('layout').value, printer: $('printer').value });
-  const total = labels.reduce((sum, l) => sum + l.times, 0);
-  if (sent) toast(total > 1 ? `${total} etiquetas enviadas pra impressora.` : 'Enviado pra impressora.');
+// Pergunta com botões. Devolve o valor do botão, ou null se fechar.
+function ask(message, choices) {
+  const box = $('ask');
+  box.firstElementChild.textContent = message;
+  return new Promise((resolve) => {
+    let answer = null;
+    box.lastElementChild.replaceChildren(...choices.map(([text, value, primary]) =>
+      el('button', { textContent: text, className: primary ? 'primary' : '', onclick: () => { answer = value; box.close(); } })));
+    box.onclose = () => resolve(answer);
+    box.showModal();
+  });
 }
-$('print').onclick = () => run(() => printLabels(allLabels()));
+
+const totalOf = (labels) => labels.reduce((sum, l) => sum + l.times, 0);
+const howMany = (n) => (n === 1 ? '1 etiqueta' : `${n} etiquetas`);
+
+async function printLabels(list) {
+  const labels = list.map((l) => {
+    const p = profiles[profileOf(l)];
+    const { dx, dy, scale, rotate } = { ...NO_ADJUST, ...p };
+    return { png: l.png, w: l.w, h: l.h, times: times(l), printer: p.printer || '', adjust: { dx, dy, scale, rotate } };
+  });
+  const total = totalOf(labels);
+  if (total > CONFIRM_ABOVE
+    && !(await ask(`Vai imprimir ${total} etiquetas. Está certo?`, [['Cancelar', false], [`Imprimir ${total}`, true, true]]))) return;
+
+  const result = await window.api.print(labels, { layout: $('layout').value, printer: $('printer').value });
+  const at = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  for (const i of result.sent) {
+    const { log, index } = list[i];
+    log.set(index, { count: (log.get(index)?.count || 0) + labels[i].times, at });
+  }
+  const sent = totalOf(result.sent.map((i) => labels[i]));
+  const partial = sent ? ` Antes disso, ${howMany(sent)} já foi pra impressora.`.replace(/(etiquetas) já foi/, '$1 já foram') : '';
+  if (result.error) toast(`Não deu certo: ${result.error.replace(/[.\s]*$/, '.')}${partial}`, { bad: true });
+  else if (result.canceled) { if (sent) toast(`Impressão cancelada.${partial}`); }
+  else toast(sent > 1 ? `${sent} etiquetas enviadas pra impressora.` : 'Enviado pra impressora.');
+}
+
+// Se já saiu alguma, pergunta se é pra repetir.
+async function printAll() {
+  const labels = allLabels();
+  const missing = labels.filter((l) => !l.log.has(l.index));
+  if (missing.length === labels.length) return printLabels(labels);
+  const again = ['Imprimir tudo de novo', 'all', !missing.length];
+  const answer = await ask(
+    missing.length ? 'Algumas etiquetas já foram impressas.' : 'Todas essas etiquetas já foram impressas.',
+    [['Cancelar', null], again, ...(missing.length ? [['Só as que faltam', 'missing', true]] : [])]
+  );
+  if (answer) await printLabels(answer === 'all' ? labels : missing);
+}
+$('print').onclick = () => run(printAll);
+
+// Só o que o salvamento usa.
+const plain = (jobs) => jobs.map((j) => ({ name: j.name, labels: j.labels.map(({ png, w, h }) => ({ png, w, h })) }));
 $('pdf').onclick = () => run(async () => {
   const jobs = pdfJobs();
-  const file = await window.api.save('pdf', jobs, $('layout').value);
+  const file = await window.api.save('pdf', plain(jobs), $('layout').value);
   if (!file) return;
   const qty = wanted(jobs[0].labels[0]);
   if (jobs.length > 1) toast(`${jobs.length} PDFs salvos. A quantidade está no nome de cada um.`, { file });
@@ -329,7 +396,7 @@ $('pdf').onclick = () => run(async () => {
 });
 $('png').onclick = () => run(async () => {
   const jobs = pngJobs();
-  const file = await window.api.save('png', jobs);
+  const file = await window.api.save('png', plain(jobs));
   if (file) toast(jobs.length > 1 ? `${jobs.length} imagens salvas.` : 'Imagem salva.', { file });
 });
 
@@ -363,6 +430,7 @@ addEventListener('paste', (e) => {
 const save = () =>
   localStorage.setItem('options', JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, $(k).value]))));
 const showCustom = () => {
+  for (const id of ['big', 'small']) $(id).setAttribute('aria-pressed', $('size').value === id);
   $('custom').hidden = $('size').value !== 'custom' && !files.some((f) => f.size === 'custom');
 };
 for (const id of ['size', 'cw', 'ch', 'dpmm']) {
@@ -378,8 +446,93 @@ $('repeat').addEventListener('change', () => {
   draw();
 });
 
+// Deixa "Grande" e "Pequena" na lista de tamanhos só quando têm medida.
+function applyProfiles() {
+  for (const id of ['small', 'big']) {
+    const { w, h } = profiles[id];
+    const text = `${PROFILES[id]} (${cm(w)} × ${cm(h)} cm)`;
+    const option = [...$('size').options].find((o) => o.value === id);
+    if (w && option) option.textContent = text;
+    else if (w) $('size').options[0].after(el('option', { value: id, textContent: text }));
+    else if (option) {
+      if (option.selected) $('size').value = 'auto';
+      option.remove();
+      for (const f of files) if (f.size === id) f.size = '';
+    }
+  }
+}
+
+for (const id of ['big', 'small']) {
+  $(id).onclick = () => {
+    if (!profiles[id].w) return openSetup(id);
+    // Vale pra todos, também pros arquivos que tinham outro tamanho escolhido.
+    for (const f of files) f.size = '';
+    $('size').value = id;
+    $('size').dispatchEvent(new Event('change'));
+  };
+}
+
+function openSetup(focus) {
+  const field = (id, key, text, props) => {
+    const input = el('input', { type: 'number', step: 'any', name: `${id}-${key}`, value: profiles[id][key] ?? NO_ADJUST[key] ?? '', ...props });
+    return el('label', {}, text, input);
+  };
+  const choose = (id, key, text, options, value) => {
+    const select = el('select', { name: `${id}-${key}` });
+    select.append(...options.map(([v, t]) => el('option', { value: v, textContent: t })));
+    select.value = value;
+    return el('label', {}, text, select);
+  };
+  $('profiles').replaceChildren(...Object.entries(PROFILES).map(([id, title]) => {
+    const p = profiles[id];
+    const mine = id !== 'other';
+    const printers = [...$('printer').options].slice(1).map((o) => [o.value, o.textContent]);
+    if (p.printer && !printers.some(([v]) => v === p.printer)) printers.push([p.printer, `${p.printer} (não encontrada)`]);
+    const box = el('fieldset', {}, el('legend', { textContent: title }),
+      ...(mine ? [
+        field(id, 'w', 'Largura (mm)', { min: 10, max: 400 }),
+        field(id, 'h', 'Altura (mm)', { min: 10, max: 600 }),
+        choose(id, 'printer', 'Impressora', [['', 'A escolhida no painel'], ...printers], p.printer || ''),
+      ] : [el('p', { textContent: 'Pras etiquetas com outra medida. A impressora é a do painel.' })]),
+      field(id, 'dx', 'Mover pra direita (mm)', { min: -50, max: 50, title: 'Use número negativo pra mover pra esquerda' }),
+      field(id, 'dy', 'Mover pra baixo (mm)', { min: -50, max: 50, title: 'Use número negativo pra mover pra cima' }),
+      field(id, 'scale', 'Tamanho da impressão (%)', { min: 50, max: 150 }),
+      choose(id, 'rotate', 'Girar', [['0', 'Não girar'], ['90', '90° pra direita'], ['180', 'De ponta-cabeça'], ['270', '90° pra esquerda']], String(p.rotate || 0)));
+    if (mine) {
+      // As duas medidas juntas, ou nenhuma.
+      const [w, h] = box.querySelectorAll('input');
+      const pair = () => { w.required = Boolean(h.value); h.required = Boolean(w.value); };
+      w.oninput = h.oninput = pair;
+      if (id === focus) w.required = h.required = true;
+    }
+    return box;
+  }));
+  $('setup').showModal();
+  if (focus) document.querySelector(`[name="${focus}-w"]`).focus();
+}
+$('adjust').onclick = () => openSetup();
+$('setup-cancel').onclick = () => $('setup').close();
+$('setup').querySelector('form').onsubmit = () => {
+  for (const id of Object.keys(PROFILES)) {
+    const next = {};
+    for (const key of ['w', 'h', 'printer', ...Object.keys(NO_ADJUST)]) {
+      const input = document.querySelector(`[name="${id}-${key}"]`);
+      if (!input) continue;
+      next[key] = key === 'printer' ? input.value : input.value === '' ? NO_ADJUST[key] : Number(input.value);
+    }
+    profiles[id] = next;
+  }
+  localStorage.setItem('profiles', JSON.stringify(profiles));
+  applyProfiles();
+  showCustom();
+  save();
+  files.forEach(convert);
+};
+
 async function start() {
   const saved = JSON.parse(localStorage.getItem('options') || '{}');
+  profiles = { ...profiles, ...JSON.parse(localStorage.getItem('profiles') || '{}') };
+  applyProfiles();
   try {
     for (const p of await window.api.printers()) {
       $('printer').append(el('option', { value: p.name, textContent: p.label }));
