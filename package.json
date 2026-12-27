@@ -1,0 +1,49 @@
+{
+  "name": "etiquetas",
+  "productName": "Etiquetas",
+  "version": "1.0.0",
+  "description": "Converte etiquetas ZPL em PDF, imagem ou impressão",
+  "author": "Etiquetas",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "icon": "electron test/icon.js",
+    "test": "electron test/smoke.js",
+    "dist": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "br.etiquetas.app",
+    "files": [
+      "src/**",
+      "!node_modules/zpl-renderer-js/dist/index.esm.js",
+      "!node_modules/zpl-renderer-js/dist/index.cjs.js"
+    ],
+    "asar": false,
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "win": {
+      "icon": "src/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "createDesktopShortcut": "always",
+      "artifactName": "Instalar-Etiquetas.exe"
+    },
+    "fileAssociations": [
+      {
+        "ext": "zpl",
+        "name": "Etiqueta ZPL"
+      }
+    ]
+  },
+  "dependencies": {
+    "zpl-renderer-js": "5.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

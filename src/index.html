@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
+<title>Etiquetas</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="empty">
+<main id="stage">
+  <section id="welcome">
+    <div class="sticker" aria-hidden="true">
+      <i class="bars"></i><i class="line"></i><i class="line short"></i>
+    </div>
+    <h1>Solte a etiqueta aqui</h1>
+    <p>Arraste um ou vários arquivos TXT ou ZPL. Também dá pra colar o código com Ctrl+V.</p>
+    <div class="row">
+      <button id="pick" class="primary">Escolher arquivo</button>
+      <button id="example">Ver um exemplo</button>
+    </div>
+  </section>
+
+  <section id="work">
+    <header>
+      <h2 id="count" aria-live="polite"></h2>
+      <div class="row">
+        <button id="add">Adicionar arquivo</button>
+        <button id="clear">Limpar tudo</button>
+      </div>
+    </header>
+    <div id="errors"></div>
+    <div id="grid"></div>
+  </section>
+</main>
+
+<aside>
+  <div class="field">
+    <label for="size">Tamanho da etiqueta</label>
+    <select id="size">
+      <option value="auto">Automático (lê do arquivo)</option>
+      <option value="100x150">10 × 15 cm</option>
+      <option value="100x100">10 × 10 cm</option>
+      <option value="101.6x203.2">10 × 20 cm (4 × 8 pol)</option>
+      <option value="100x50">10 × 5 cm</option>
+      <option value="60x40">6 × 4 cm</option>
+      <option value="custom">Outro tamanho…</option>
+    </select>
+    <div id="custom" class="pair" hidden>
+      <label>Largura (mm)<input id="cw" type="number" min="10" max="400" value="100"></label>
+      <label>Altura (mm)<input id="ch" type="number" min="10" max="600" value="150"></label>
+    </div>
+  </div>
+
+  <div class="field">
+    <label for="dpmm">Resolução do arquivo</label>
+    <select id="dpmm">
+      <option value="8">203 dpi (mais comum)</option>
+      <option value="12">300 dpi</option>
+      <option value="24">600 dpi</option>
+    </select>
+  </div>
+
+  <div class="field">
+    <label for="layout">Papel</label>
+    <select id="layout">
+      <option value="exact">Rolo de etiqueta (tamanho exato)</option>
+      <option value="a4-1">Folha A4, 1 por folha</option>
+      <option value="a4-4">Folha A4, 4 por folha</option>
+    </select>
+  </div>
+
+  <div class="field">
+    <label for="printer">Impressora</label>
+    <select id="printer"><option value="">Escolher na hora</option></select>
+  </div>
+
+  <div class="field">
+    <label for="repeat">Quantas imprimir</label>
+    <select id="repeat">
+      <option value="file">A quantidade do arquivo (PQ)</option>
+      <option value="one">Só 1 de cada</option>
+    </select>
+  </div>
+
+  <div class="actions">
+    <button id="print" class="primary big">Imprimir</button>
+    <div class="pair">
+      <button id="pdf">Salvar PDF</button>
+      <button id="png">Salvar imagem</button>
+    </div>
+  </div>
+</aside>
+
+<div id="veil" aria-hidden="true"><span>Pode soltar</span></div>
+<div id="toast" role="status"></div>
+<dialog id="zoom"><img alt="Etiqueta ampliada"></dialog>
+<input id="file" type="file" accept=".txt,.zpl,.prn" multiple hidden>
+<script src="app.js"></script>
+</body>
+</html>

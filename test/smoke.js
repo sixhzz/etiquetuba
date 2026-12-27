@@ -1,0 +1,113 @@
+// Abre o app de verdade, solta arquivos nele e confere telas, PDFs e imagens em test/out.
+const { app, BrowserWindow, dialog } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert');
+
+const out = path.join(__dirname, 'out');
+fs.rmSync(out, { recursive: true, force: true });
+fs.mkdirSync(out, { recursive: true });
+app.setPath('userData', path.join(out, 'perfil'));
+let saveAs;
+let suggested;
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [out] });
+dialog.showSaveDialog = async (_w, o) => (suggested = o.defaultPath) && ({ canceled: false, filePath: path.join(out, saveAs) });
+require('../src/main.js');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+app.whenReady().then(async () => {
+  try {
+    await sleep(2500);
+    const win = BrowserWindow.getAllWindows()[0];
+    win.webContents.on('console-message', (e) => console.log('console:', e.message));
+    const js = (code) => win.webContents.executeJavaScript(code);
+    const shot = async (name) => fs.writeFileSync(path.join(out, name), (await win.webContents.capturePage()).toPNG());
+    const until = async (code) => {
+      for (let i = 0; i < 150; i++) { if (await js(code)) return; await sleep(200); }
+      throw new Error(`esperou demais: ${code}`);
+    };
+    const ready = "!document.getElementById('count').textContent.includes('Convertendo')";
+    const count = () => js("document.querySelectorAll('figure').length");
+    const drop = (list) => js(`(() => { const d = new DataTransfer();
+      for (const [n, b] of ${JSON.stringify(list)}) d.items.add(new File([new Uint8Array(b)], n));
+      dispatchEvent(new DragEvent('drop', { dataTransfer: d, cancelable: true })); })()`);
+    const savePdf = async (layout, name) => {
+      saveAs = name;
+      await js(`document.getElementById('layout').value = '${layout}'; document.getElementById('toast').className = ''; document.getElementById('pdf').click()`);
+      await until("document.getElementById('toast').className !== ''");
+      console.log(name, await js("document.getElementById('toast').textContent"));
+    };
+
+    await shot('1-inicio.png');
+    await js("document.getElementById('example').click()");
+    await sleep(300);
+    await until(ready);
+    assert.equal(await count(), 1);
+    await savePdf('exact', 'exemplo.pdf');
+    assert.equal(suggested, 'Exemplo - imprimir 5x.pdf');
+    await shot('2-exemplo.png');
+
+    const two = '^XA^PW800^LL400^FO40,40^A0N,60,60^FDPrimeira^FS^FO40,150^BY3^BCN,120,Y^FDABC123^FS\n^PQ3,0,1,Y\n^XZ\n^XA^FO40,40^A0N,60,60^FDSegunda^FS\n^PQ12\n^XZ';
+    await drop([
+      ['duas.txt', [...Buffer.from(two)]],
+      ['latin1.zpl', [...Buffer.from('^XA^CI28^FO40,40^A0N,60,60^FDSão João^FS^XZ', 'latin1')]],
+      ['lista.txt', [...Buffer.from('leite, pão')]],
+    ]);
+    await sleep(500);
+    await until(ready);
+    assert.equal(await count(), 4);
+    assert.deepEqual(await js("[...document.querySelectorAll('.qty')].map((q) => q.textContent)"),
+      ['Imprimir 5x', 'Imprimir 3x', 'Imprimir 12x', 'Imprimir 1x']);
+    assert.equal(await js("document.getElementById('print').textContent"), 'Imprimir 21 etiquetas');
+    assert.equal(await js("document.querySelectorAll('.error').length"), 1);
+    await shot('3-varias.png');
+
+    await savePdf('exact', '');
+    for (const n of ['Exemplo - imprimir 5x', 'duas - imprimir 3x', 'duas - imprimir 12x', 'latin1 - imprimir 1x']) {
+      assert.ok(fs.existsSync(path.join(out, n + '.pdf')), n);
+    }
+    // Troca só o destino final: mesma montagem de folha usada na impressão, com as repetições.
+    const proto = Object.getPrototypeOf(win.webContents);
+    for (const layout of ['exact', 'a4-1', 'a4-4']) {
+      const jobs = [];
+      const original = proto.print;
+      proto.print = function (options, done) {
+        this.printToPDF({ preferCSSPageSize: true, printBackground: true }).then((pdf) => {
+          fs.writeFileSync(path.join(out, `impressao-${layout}-${jobs.push(options)}.pdf`), pdf);
+          done(true, '');
+        });
+      };
+      await js(`document.getElementById('layout').value = '${layout}'; document.getElementById('toast').className = ''; document.getElementById('print').click()`);
+      await until("document.getElementById('toast').className !== ''");
+      proto.print = original;
+      console.log('print', layout, await js("document.getElementById('toast').textContent"), JSON.stringify(jobs));
+    }
+    await js("document.getElementById('toast').className = ''; document.getElementById('png').click()");
+    await until("document.getElementById('toast').className !== ''");
+    assert.ok(fs.existsSync(path.join(out, 'duas 2 - imprimir 12x.png')));
+
+    // Duas etiquetas de tamanhos diferentes no mesmo arquivo, e troca manual do tamanho.
+    await js("document.getElementById('clear').click()");
+    const mixed = '^XA^PW800^LL1200^FO40,40^A0N,60,60^FDGrande^FS^PQ2^XZ\n^XA^PW480^LL320^FO20,20^A0N,50,50^FDPequena^FS^PQ4^XZ';
+    await drop([['misturado.txt', [...Buffer.from(mixed)]]]);
+    await sleep(500);
+    await until(ready);
+    const cards = () => js("[...document.querySelectorAll('figure')].map((f) => f.querySelector('span').textContent + ' ' + f.querySelector('.qty').textContent + ' ' + f.querySelector('img').naturalWidth + 'x' + f.querySelector('img').naturalHeight)");
+    assert.deepEqual(await cards(), ['10 × 15 cm Imprimir 2x 800x1200', '6 × 4 cm Imprimir 4x 480x320']);
+    await shot('5-tamanhos.png');
+    await js("(() => { const s = document.querySelector('.size'); s.value = '100x50'; s.dispatchEvent(new Event('change')); })()");
+    await sleep(500);
+    await until(ready);
+    assert.deepEqual(await cards(), ['10 × 5 cm Imprimir 2x 800x400', '10 × 5 cm Imprimir 4x 800x400']);
+
+    win.setSize(820, 600);
+    await sleep(400);
+    await shot('4-pequena.png');
+    console.log('OK');
+    app.exit(0);
+  } catch (e) {
+    console.error('FALHOU', e);
+    app.exit(1);
+  }
+});

@@ -1,0 +1,349 @@
+const $ = (id) => document.getElementById(id);
+const DEFAULT_SIZE = { w: 100, h: 150 };
+const SAVED = ['size', 'cw', 'ch', 'dpmm', 'layout', 'printer', 'repeat'];
+
+const EXAMPLE = `^XA^CI28^PW800^LL1200
+^FO40,40^GB720,1120,4^FS
+^FO70,80^A0N,60,60^FDENVIO EXPRESSO^FS
+^FO70,160^A0N,30,30^FDPedido 000123  -  Volume 1/1^FS
+^FO40,220^GB720,4,4^FS
+^FO90,265^BY4^BCN,200,Y,N,N^FDBR123456789^FS
+^FO40,540^GB720,4,4^FS
+^FO70,575^A0N,30,30^FDDESTINATÁRIO^FS
+^FO70,625^A0N,46,46^FDMaria Exemplo^FS
+^FO70,690^A0N,34,34^FDRua das Flores, 100^FS
+^FO70,735^A0N,34,34^FDSão Paulo - SP^FS
+^FO70,780^A0N,34,34^FDCEP 01000-000^FS
+^FO40,850^GB720,4,4^FS
+^FO80,890^BQN,2,8^FDQA,ETIQUETA-DE-EXEMPLO^FS
+^FO360,960^A0N,34,34^FDEtiqueta de exemplo^FS
+^PQ5
+^XZ`;
+
+let files = []; // { id, name, text, labels: [{ png, w, h }], error, run }
+let nextId = 1;
+let busy = false;
+
+function decode(bytes) {
+  const b = new Uint8Array(bytes);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(b);
+  } catch {
+    return new TextDecoder('windows-1252').decode(b);
+  }
+}
+
+// Lê um valor de cada etiqueta do arquivo. null = não deu pra saber de qual etiqueta é cada valor.
+function perLabel(text, count, readAll) {
+  const blocks = text.match(/\^XA[\s\S]*?\^XZ/gi) || [];
+  const values = readAll(blocks);
+  const isDrawn = (b) => !/\^DF/i.test(b) && /\^(FD|FV|GB|GF|XG|IM|XF)/i.test(b);
+  const drawn = values.filter((_, i) => isDrawn(blocks[i]));
+  for (const list of [values, drawn]) {
+    if (list.length === count) return list;
+  }
+  const distinct = new Set((drawn.length ? drawn : values).map((v) => JSON.stringify(v)));
+  return Array(count).fill(distinct.size === 1 ? JSON.parse([...distinct][0]) : null);
+}
+
+// Quantidade de cada etiqueta (^PQ).
+const quantities = (text, count) =>
+  perLabel(text, count, (blocks) => blocks.map((block) => {
+    const all = [...block.matchAll(/\^PQ\s*(\d+)/gi)];
+    return all.length ? Math.max(1, Number(all.at(-1)[1])) : 1;
+  }));
+
+const clamp = (v, max, fallback) => (v >= 10 && v <= max ? v : fallback);
+
+// Tamanho escolhido na tela, ou null quando é pra ler do arquivo.
+function chosenSize(file) {
+  const choice = file.size || $('size').value;
+  if (choice === 'auto') return null;
+  if (choice === 'custom') {
+    return {
+      w: clamp(Number($('cw').value), 400, DEFAULT_SIZE.w),
+      h: clamp(Number($('ch').value), 600, DEFAULT_SIZE.h),
+    };
+  }
+  const [w, h] = choice.split('x').map(Number);
+  return { w, h };
+}
+
+// O próprio ZPL costuma dizer a largura (^PW) e a altura (^LL), em pontos.
+function readSize(text, dpmm, fallback) {
+  const read = (re) => Number((text.match(re) || [])[1]) / dpmm;
+  return {
+    w: clamp(read(/\^PW\s*(\d+)/i), 400, fallback.w),
+    h: clamp(read(/\^LL\s*(\d+)/i), 600, fallback.h),
+  };
+}
+
+// Converte o arquivo dando a cada etiqueta o tamanho dela.
+async function renderFile(file) {
+  const dpmm = Number($('dpmm').value);
+  const fixed = chosenSize(file);
+  const first = fixed || readSize(file.text, dpmm, DEFAULT_SIZE);
+  const images = await window.api.render(file.text, first.w, first.h, dpmm);
+  // Como na impressora, o tamanho vale até aparecer outro.
+  const sizes = fixed ? [] : perLabel(file.text, images.length, (blocks) => {
+    let last = first;
+    return blocks.map((b) => (last = readSize(b, dpmm, last)));
+  });
+  const key = (s) => `${s.w}x${s.h}`;
+  const bySize = new Map([[key(first), images]]);
+  const qty = quantities(file.text, images.length);
+  const labels = [];
+  for (let i = 0; i < images.length; i++) {
+    const size = sizes[i] || first;
+    if (!bySize.has(key(size))) {
+      bySize.set(key(size), await window.api.render(file.text, size.w, size.h, dpmm));
+    }
+    labels.push({ png: bySize.get(key(size))[i], w: size.w, h: size.h, qty: qty[i] });
+  }
+  return labels;
+}
+
+const allLabels = () => files.flatMap((f) => f.labels);
+const cm = (n) => (n / 10).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+
+async function convert(file) {
+  const run = (file.run = (file.run || 0) + 1);
+  file.loading = true;
+  file.error = null;
+  draw();
+  let labels = [];
+  let error = null;
+  if (!/\^XA/i.test(file.text)) {
+    error = 'não tem código de etiqueta (ZPL) dentro.';
+  } else {
+    try {
+      labels = await renderFile(file);
+      if (!labels.length) error = 'nenhuma etiqueta encontrada.';
+    } catch (e) {
+      error = `não consegui converter. ${cleanError(e)}`;
+    }
+  }
+  if (file.run !== run) return; // as opções mudaram no meio: vale a conversão mais nova
+  Object.assign(file, { labels, error, loading: false });
+  draw();
+}
+
+function add(name, text) {
+  const file = { id: nextId++, name, text, labels: [], error: null };
+  files.push(file);
+  convert(file);
+}
+
+async function addFiles(list) {
+  for (const f of list) {
+    try {
+      add(f.name, decode(await f.arrayBuffer()));
+    } catch {
+      toast(`Não consegui abrir ${f.name}.`, { bad: true });
+    }
+  }
+}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// Troca o tamanho só das etiquetas deste arquivo.
+function sizePicker(file) {
+  const select = el('select', { className: 'size', title: 'Tamanho das etiquetas deste arquivo' });
+  select.setAttribute('aria-label', `Tamanho das etiquetas de ${file.name}`);
+  select.append(el('option', { value: '', textContent: 'Trocar tamanho' }));
+  for (const o of $('size').options) select.append(el('option', { value: o.value, textContent: o.textContent }));
+  select.value = file.size || '';
+  select.onchange = () => {
+    file.size = select.value;
+    if (file.size === 'custom') {
+      // As medidas de "Outro tamanho" ficam no painel.
+      $('custom').hidden = false;
+      $('cw').focus();
+    }
+    convert(file);
+  };
+  return select;
+}
+
+function draw() {
+  document.body.classList.toggle('empty', files.length === 0);
+  const labels = allLabels();
+  const loading = files.some((f) => f.loading);
+  $('count').textContent = loading
+    ? 'Convertendo…'
+    : labels.length === 1 ? '1 etiqueta pronta' : `${labels.length} etiquetas prontas`;
+
+  $('errors').replaceChildren(
+    ...files.filter((f) => f.error).map((f) =>
+      el('div', { className: 'error' },
+        el('p', { textContent: `${f.name}: ${f.error}` }),
+        el('button', { textContent: 'Tirar', onclick: () => { files = files.filter((x) => x !== f); draw(); } })
+      )
+    )
+  );
+
+  $('grid').replaceChildren(
+    ...files.flatMap((f) =>
+      f.labels.map((l, i) => {
+        const src = `data:image/png;base64,${l.png}`;
+        const title = f.labels.length > 1 ? `${i + 1}. ${f.name}` : f.name;
+        const paper = el('button', { className: 'paper', title: 'Ampliar' }, el('img', { src, alt: title }));
+        paper.onclick = () => { $('zoom').firstElementChild.src = src; $('zoom').showModal(); };
+        const remove = el('button', { textContent: 'Tirar', title: 'Tirar esta etiqueta' });
+        remove.onclick = () => {
+          f.labels = f.labels.filter((x) => x !== l);
+          if (!f.labels.length) files = files.filter((x) => x !== f);
+          draw();
+        };
+        const qty = el('p', {
+          className: l.qty ? 'qty' : 'qty unknown',
+          textContent: l.qty ? `Imprimir ${l.qty}x` : 'Confira o PQ no arquivo',
+        });
+        return el('figure', {}, paper, qty,
+          el('figcaption', {},
+            el('div', {},
+              el('b', { textContent: title, title: f.name }),
+              el('span', { textContent: `${cm(l.w)} × ${cm(l.h)} cm` }),
+              sizePicker(f)),
+            remove));
+      })
+    )
+  );
+  const total = labels.reduce((sum, l) => sum + times(l), 0);
+  $('print').textContent = total > 1 ? `Imprimir ${total} etiquetas` : 'Imprimir';
+  for (const id of ['print', 'pdf', 'png']) $(id).disabled = busy || loading || !labels.length;
+}
+
+const cleanError = (e) => String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+let toastTimer;
+function toast(message, { bad = false, file = null } = {}) {
+  const box = $('toast');
+  box.replaceChildren(el('span', { textContent: message }));
+  if (file) box.append(el('button', { textContent: 'Abrir pasta', onclick: () => window.api.reveal(file) }));
+  box.className = bad ? 'on bad' : 'on';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (box.className = ''), bad ? 9000 : 6000);
+}
+
+async function run(action) {
+  if (busy) return;
+  busy = true;
+  draw();
+  try {
+    await action();
+  } catch (e) {
+    toast(`Não deu certo: ${cleanError(e)}`, { bad: true });
+  } finally {
+    busy = false;
+    draw();
+  }
+}
+
+const times = (l) => ($('repeat').value === 'file' ? l.qty || 1 : 1);
+const stem = (f) => f.name.replace(/\.[^.]+$/, '').slice(0, 70);
+const qtyName = (qty) => (qty ? `imprimir ${qty}x` : 'conferir quantidade');
+
+// Um PDF só quando tudo tem a mesma quantidade; senão, um por arquivo e quantidade.
+function pdfJobs() {
+  const used = files.filter((f) => f.labels.length);
+  const labels = allLabels();
+  if (new Set(labels.map((l) => l.qty)).size === 1) {
+    const more = used.length > 1 ? ` e mais ${used.length - 1}` : '';
+    return [{ name: `${stem(used[0])}${more} - ${qtyName(labels[0].qty)}`, labels }];
+  }
+  return used.flatMap((f) =>
+    [...new Set(f.labels.map((l) => l.qty))].map((qty) => ({
+      name: `${stem(f)} - ${qtyName(qty)}`,
+      labels: f.labels.filter((l) => l.qty === qty),
+    }))
+  );
+}
+const pngJobs = () =>
+  files.flatMap((f) =>
+    f.labels.map((l, i) => ({
+      name: `${stem(f)}${f.labels.length > 1 ? ` ${i + 1}` : ''} - ${qtyName(l.qty)}`,
+      labels: [l],
+    }))
+  );
+
+$('print').onclick = () => run(async () => {
+  const labels = allLabels().map((l) => ({ ...l, times: times(l) }));
+  const sent = await window.api.print(labels, { layout: $('layout').value, printer: $('printer').value });
+  if (sent) toast('Enviado pra impressora.');
+});
+$('pdf').onclick = () => run(async () => {
+  const jobs = pdfJobs();
+  const file = await window.api.save('pdf', jobs, $('layout').value);
+  if (!file) return;
+  const qty = jobs[0].labels[0].qty;
+  if (jobs.length > 1) toast(`${jobs.length} PDFs salvos. A quantidade está no nome de cada um.`, { file });
+  else toast(qty ? `PDF salvo. Imprima ${qty}x.` : 'PDF salvo. Confira a quantidade no arquivo.', { file });
+});
+$('png').onclick = () => run(async () => {
+  const jobs = pngJobs();
+  const file = await window.api.save('png', jobs);
+  if (file) toast(jobs.length > 1 ? `${jobs.length} imagens salvas.` : 'Imagem salva.', { file });
+});
+
+$('pick').onclick = $('add').onclick = () => $('file').click();
+$('file').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
+$('example').onclick = () => add('Exemplo.txt', EXAMPLE);
+$('clear').onclick = () => { files = []; draw(); };
+$('zoom').onclick = () => $('zoom').close();
+
+// Arrastar e soltar em qualquer lugar da janela
+let depth = 0;
+const dragging = (on) => document.body.classList.toggle('dragging', on);
+addEventListener('dragenter', (e) => { e.preventDefault(); depth++; dragging(true); });
+addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) dragging(false); });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  depth = 0;
+  dragging(false);
+  const dropped = [...e.dataTransfer.files];
+  if (dropped.length) addFiles(dropped);
+  else if (e.dataTransfer.getData('text')) add('Texto solto', e.dataTransfer.getData('text'));
+});
+addEventListener('paste', (e) => {
+  if (e.target.matches('input')) return;
+  const pasted = [...e.clipboardData.files];
+  if (pasted.length) addFiles(pasted);
+  else if (e.clipboardData.getData('text').trim()) add('Código colado', e.clipboardData.getData('text'));
+});
+
+const save = () =>
+  localStorage.setItem('options', JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, $(k).value]))));
+const showCustom = () => {
+  $('custom').hidden = $('size').value !== 'custom' && !files.some((f) => f.size === 'custom');
+};
+for (const id of ['size', 'cw', 'ch', 'dpmm']) {
+  $(id).addEventListener('change', () => { showCustom(); files.forEach(convert); });
+}
+for (const id of SAVED) $(id).addEventListener('change', save);
+$('repeat').addEventListener('change', draw);
+
+async function start() {
+  const saved = JSON.parse(localStorage.getItem('options') || '{}');
+  try {
+    for (const p of await window.api.printers()) {
+      $('printer').append(el('option', { value: p.name, textContent: p.label }));
+    }
+  } catch { /* sem lista, a janela do Windows ainda deixa escolher */ }
+  for (const id of SAVED) {
+    if (saved[id] === undefined) continue;
+    const input = $(id);
+    if (input.tagName !== 'SELECT' || [...input.options].some((o) => o.value === saved[id])) input.value = saved[id];
+  }
+  showCustom();
+  draw();
+  window.api.onOpenFiles((list) => list.forEach((f) => add(f.name, decode(f.bytes))));
+}
+start();
