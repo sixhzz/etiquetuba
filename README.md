@@ -1,10 +1,12 @@
-# Etiquetas
+<img src="src/icon.png" width="96" alt="">
+
+# Etiquetuba
 
 Aplicativo de Windows que transforma etiquetas ZPL (arquivos TXT ou ZPL) em PDF, imagem ou impressão. Funciona sem internet.
 
 ## Instalar
 
-**[Baixar o instalador](https://github.com/sixhzz/etiquetas/releases/latest/download/Instalar-Etiquetas.exe)** e dar dois cliques. O instalador não tem assinatura digital, então o Windows pode mostrar um aviso.
+**[Baixe o instalador](https://github.com/sixhzz/etiquetuba/releases/latest/download/Instalar-Etiquetuba.exe)** e dê dois cliques nele. O instalador não tem assinatura digital, então o Windows pode mostrar um aviso.
 
 ## Usar
 

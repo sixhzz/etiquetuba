@@ -1,13 +1,13 @@
 :root {
-  --liner: #dfe6e3;
-  --liner-line: #c3cfca;
-  --panel: #f6f8f7;
-  --ink: #15231e;
-  --soft: #51635c;
-  --accent: #08704a;
-  --accent-down: #065a3b;
+  --liner: #dbe8ee;
+  --liner-line: #bccfd8;
+  --panel: #f4f8fa;
+  --ink: #17324a;
+  --soft: #4a6172;
+  --accent: #0b6a86;
+  --accent-down: #08536a;
   --bad: #a32a1c;
-  --shadow: 0 1px 2px rgb(21 35 30 / .14), 0 8px 22px rgb(21 35 30 / .1);
+  --shadow: 0 1px 2px rgb(23 50 74 / .14), 0 8px 22px rgb(23 50 74 / .1);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -38,7 +38,7 @@ button:hover:not(:disabled) { border-color: var(--soft); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover:not(:disabled) { background: var(--accent-down); border-color: var(--accent-down); }
 button:disabled { opacity: .5; cursor: default; }
-:focus-visible { outline: 3px solid #5fb896; outline-offset: 2px; }
+:focus-visible { outline: 3px solid #e4572e; outline-offset: 2px; }
 .row { display: flex; gap: 10px; }
 
 #stage { overflow: auto; min-width: 0; }
@@ -53,24 +53,9 @@ button:disabled { opacity: .5; cursor: default; }
   text-align: center;
   padding: 40px;
 }
-#welcome h1 { font-size: 36px; margin-top: 34px; }
+#welcome h1 { font-size: 36px; margin-top: 26px; }
 #welcome p { color: var(--soft); font-size: 16px; max-width: 42ch; margin: 10px 0 26px; }
-.sticker {
-  width: 132px;
-  height: 190px;
-  padding: 18px;
-  background: #fff;
-  border-radius: 9px;
-  box-shadow: var(--shadow);
-  transform: rotate(-4deg);
-}
-.sticker i { display: block; background: var(--ink); }
-.sticker .bars {
-  height: 92px;
-  background: repeating-linear-gradient(90deg, var(--ink) 0 3px, #fff 3px 6px, var(--ink) 6px 12px, #fff 12px 14px, var(--ink) 14px 16px, #fff 16px 21px);
-}
-.sticker .line { height: 9px; margin-top: 16px; }
-.sticker .short { width: 58%; margin-top: 9px; }
+.logo { width: 184px; height: 184px; }
 
 /* Etiquetas */
 #work { padding: 22px 26px 40px; }
@@ -145,7 +130,7 @@ aside {
   inset: 0;
   display: none;
   place-items: center;
-  background: rgb(8 112 74 / .93);
+  background: rgb(11 106 134 / .93);
   color: #fff;
   font: 600 40px Bahnschrift, "Segoe UI", sans-serif;
   pointer-events: none;
@@ -171,5 +156,5 @@ aside {
 #toast.bad { background: var(--bad); }
 #toast button { background: none; color: #fff; border-color: rgb(255 255 255 / .5); min-height: 30px; }
 #zoom { border: 0; padding: 0; border-radius: 8px; background: #fff; cursor: zoom-out; }
-#zoom::backdrop { background: rgb(21 35 30 / .72); }
+#zoom::backdrop { background: rgb(23 50 74 / .72); }
 #zoom img { display: block; max-width: 92vw; max-height: 92vh; }

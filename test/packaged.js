@@ -7,7 +7,7 @@ const path = require('node:path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etq-'));
 const txt = path.join(dir, 'teste.txt');
 fs.writeFileSync(txt, '^XA^PW800^LL400^FO40,40^A0N,60,60^FDTeste^FS\n^PQ7\n^XZ');
-const exe = path.join(__dirname, '../dist/win-unpacked/Etiquetas.exe');
+const exe = process.argv[2] || path.join(__dirname, '../dist/win-unpacked/Etiquetuba.exe');
 const child = spawn(exe, [`--user-data-dir=${path.join(dir, 'perfil')}`, '--remote-debugging-port=9334', txt]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

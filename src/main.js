@@ -29,7 +29,7 @@ function createWindow() {
     height: 780,
     minWidth: 820,
     minHeight: 600,
-    backgroundColor: '#dfe6e3',
+    backgroundColor: '#dbe8ee',
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
