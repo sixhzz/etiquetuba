@@ -11,8 +11,8 @@ Aplicativo de Windows que transforma etiquetas ZPL (arquivos TXT ou ZPL) em PDF,
 ## Usar
 
 1. Arraste um ou vários arquivos para a janela. Cada etiqueta do arquivo aparece separada.
-2. Embaixo de cada uma aparece quantas vezes imprimir, lido do comando `^PQ`.
-3. Clique em Imprimir, Salvar PDF ou Salvar imagem. A quantidade vai no nome do arquivo salvo.
+2. Embaixo de cada uma aparece quantas vezes imprimir, lido do comando `^PQ`. Dá pra mudar a quantidade ali mesmo e imprimir só aquela etiqueta.
+3. Para todas de uma vez, clique em Imprimir tudo, Salvar PDF ou Salvar imagem. A quantidade vai no nome do arquivo salvo.
 
 ## Mexer no código
 

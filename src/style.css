@@ -80,16 +80,22 @@ figcaption div { flex: 1; min-width: 0; }
 figcaption b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 figcaption span { color: var(--soft); font-size: 13px; }
 figcaption button { min-height: 30px; padding: 0 9px; background: none; font-size: 13px; }
+.quantity { margin-top: 12px; }
 .qty {
-  margin: 12px 0 0;
-  padding: 5px 10px;
-  border-radius: 7px;
+  width: 100%;
+  min-height: 42px;
+  border-color: var(--ink);
   background: var(--ink);
   color: #fff;
   font: 600 21px/1.3 Bahnschrift, "Segoe UI", sans-serif;
-  text-align: center;
 }
-.qty.unknown { background: var(--bad); font-size: 16px; }
+.qty:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+.stepper { display: grid; grid-template-columns: 42px 1fr 42px; gap: 6px; margin-top: 8px; }
+.stepper button { padding: 0; font-size: 19px; }
+.stepper input { min-width: 0; text-align: center; font-weight: 600; font-size: 16px; }
+.stepper input::-webkit-inner-spin-button { appearance: none; }
+.pq { margin: 6px 0 0; text-align: center; color: var(--soft); font-size: 13px; }
+.pq.unknown { color: var(--bad); font-weight: 600; }
 figcaption { align-items: flex-start; }
 .size { width: 100%; min-height: 30px; margin-top: 6px; padding: 0 6px; font-size: 13px; }
 .error {

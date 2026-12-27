@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const DEFAULT_SIZE = { w: 100, h: 150 };
+const MAX_COPIES = 9999;
 const SAVED = ['size', 'cw', 'ch', 'dpmm', 'layout', 'printer', 'repeat'];
 
 const EXAMPLE = `^XA^CI28^PW800^LL1200
@@ -100,9 +101,12 @@ async function renderFile(file) {
     if (!bySize.has(key(size))) {
       bySize.set(key(size), await window.api.render(file.text, size.w, size.h, dpmm));
     }
-    labels.push({ png: bySize.get(key(size))[i], w: size.w, h: size.h, qty: qty[i] });
+    labels.push({ png: bySize.get(key(size))[i], w: size.w, h: size.h, qty: qty[i], index: i });
   }
-  return labels;
+  // O que a pessoa mudou continua valendo quando o tamanho ou a resolução mudam.
+  return labels
+    .filter((l) => !file.removed.has(l.index))
+    .map((l) => ({ ...l, want: file.wants.get(l.index) }));
 }
 
 const allLabels = () => files.flatMap((f) => f.labels);
@@ -131,7 +135,7 @@ async function convert(file) {
 }
 
 function add(name, text) {
-  const file = { id: nextId++, name, text, labels: [], error: null };
+  const file = { id: nextId++, name, text, labels: [], error: null, wants: new Map(), removed: new Set() };
   files.push(file);
   convert(file);
 }
@@ -171,6 +175,44 @@ function sizePicker(file) {
   return select;
 }
 
+// Botão que imprime só esta etiqueta, com a quantidade que dá pra mudar.
+function quantityBox(file, label) {
+  const print = el('button', { className: 'qty', title: 'Imprimir só esta etiqueta' });
+  const input = el('input', { type: 'number', min: 1, max: MAX_COPIES, value: times(label) });
+  input.setAttribute('aria-label', 'Quantidade desta etiqueta');
+  const show = () => { print.textContent = `Imprimir ${times(label)}x`; };
+  const set = (n) => {
+    label.want = Math.min(MAX_COPIES, Math.max(1, Math.round(n) || 1));
+    file.wants.set(label.index, label.want);
+    show();
+    updateActions();
+  };
+  const step = (n) => { set(times(label) + n); input.value = times(label); };
+  input.oninput = () => { if (input.value) set(Number(input.value)); };
+  input.onchange = () => { set(Number(input.value)); input.value = times(label); };
+  input.onfocus = () => input.select();
+  const less = el('button', { textContent: '−', title: 'Diminuir', onclick: () => step(-1) });
+  const more = el('button', { textContent: '+', title: 'Aumentar', onclick: () => step(1) });
+  less.setAttribute('aria-label', 'Diminuir quantidade');
+  more.setAttribute('aria-label', 'Aumentar quantidade');
+  print.onclick = () => run(() => printLabels([label]));
+  show();
+  return el('div', { className: 'quantity' }, print,
+    el('div', { className: 'stepper' }, less, input, more),
+    el('p', {
+      className: label.qty ? 'pq' : 'pq unknown',
+      textContent: label.qty ? `No arquivo (PQ): ${label.qty}` : 'Confira o PQ no arquivo',
+    }));
+}
+
+function updateActions() {
+  const labels = allLabels();
+  const blocked = busy || files.some((f) => f.loading) || !labels.length;
+  const total = labels.reduce((sum, l) => sum + times(l), 0);
+  $('print').textContent = total > 1 ? `Imprimir tudo (${total})` : 'Imprimir';
+  for (const button of [$('print'), $('pdf'), $('png'), ...document.querySelectorAll('.qty')]) button.disabled = blocked;
+}
+
 function draw() {
   document.body.classList.toggle('empty', files.length === 0);
   const labels = allLabels();
@@ -192,20 +234,17 @@ function draw() {
     ...files.flatMap((f) =>
       f.labels.map((l, i) => {
         const src = `data:image/png;base64,${l.png}`;
-        const title = f.labels.length > 1 ? `${i + 1}. ${f.name}` : f.name;
+        const title = f.labels.length > 1 ? `${l.index + 1}. ${f.name}` : f.name;
         const paper = el('button', { className: 'paper', title: 'Ampliar' }, el('img', { src, alt: title }));
         paper.onclick = () => { $('zoom').firstElementChild.src = src; $('zoom').showModal(); };
         const remove = el('button', { textContent: 'Tirar', title: 'Tirar esta etiqueta' });
         remove.onclick = () => {
+          f.removed.add(l.index);
           f.labels = f.labels.filter((x) => x !== l);
           if (!f.labels.length) files = files.filter((x) => x !== f);
           draw();
         };
-        const qty = el('p', {
-          className: l.qty ? 'qty' : 'qty unknown',
-          textContent: l.qty ? `Imprimir ${l.qty}x` : 'Confira o PQ no arquivo',
-        });
-        return el('figure', {}, paper, qty,
+        return el('figure', {}, paper, quantityBox(f, l),
           el('figcaption', {},
             el('div', {},
               el('b', { textContent: title, title: f.name }),
@@ -215,9 +254,7 @@ function draw() {
       })
     )
   );
-  const total = labels.reduce((sum, l) => sum + times(l), 0);
-  $('print').textContent = total > 1 ? `Imprimir ${total} etiquetas` : 'Imprimir';
-  for (const id of ['print', 'pdf', 'png']) $(id).disabled = busy || loading || !labels.length;
+  updateActions();
 }
 
 const cleanError = (e) => String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -246,7 +283,9 @@ async function run(action) {
   }
 }
 
-const times = (l) => ($('repeat').value === 'file' ? l.qty || 1 : 1);
+// Vale o que a pessoa escolheu na etiqueta; senão, a opção do painel.
+const times = (l) => l.want ?? ($('repeat').value === 'file' ? l.qty || 1 : 1);
+const wanted = (l) => l.want ?? l.qty;
 const stem = (f) => f.name.replace(/\.[^.]+$/, '').slice(0, 70);
 const qtyName = (qty) => (qty ? `imprimir ${qty}x` : 'conferir quantidade');
 
@@ -254,35 +293,37 @@ const qtyName = (qty) => (qty ? `imprimir ${qty}x` : 'conferir quantidade');
 function pdfJobs() {
   const used = files.filter((f) => f.labels.length);
   const labels = allLabels();
-  if (new Set(labels.map((l) => l.qty)).size === 1) {
+  if (new Set(labels.map(wanted)).size === 1) {
     const more = used.length > 1 ? ` e mais ${used.length - 1}` : '';
-    return [{ name: `${stem(used[0])}${more} - ${qtyName(labels[0].qty)}`, labels }];
+    return [{ name: `${stem(used[0])}${more} - ${qtyName(wanted(labels[0]))}`, labels }];
   }
   return used.flatMap((f) =>
-    [...new Set(f.labels.map((l) => l.qty))].map((qty) => ({
+    [...new Set(f.labels.map(wanted))].map((qty) => ({
       name: `${stem(f)} - ${qtyName(qty)}`,
-      labels: f.labels.filter((l) => l.qty === qty),
+      labels: f.labels.filter((l) => wanted(l) === qty),
     }))
   );
 }
 const pngJobs = () =>
   files.flatMap((f) =>
     f.labels.map((l, i) => ({
-      name: `${stem(f)}${f.labels.length > 1 ? ` ${i + 1}` : ''} - ${qtyName(l.qty)}`,
+      name: `${stem(f)}${f.labels.length > 1 ? ` ${l.index + 1}` : ''} - ${qtyName(wanted(l))}`,
       labels: [l],
     }))
   );
 
-$('print').onclick = () => run(async () => {
-  const labels = allLabels().map((l) => ({ ...l, times: times(l) }));
+async function printLabels(list) {
+  const labels = list.map((l) => ({ png: l.png, w: l.w, h: l.h, times: times(l) }));
   const sent = await window.api.print(labels, { layout: $('layout').value, printer: $('printer').value });
-  if (sent) toast('Enviado pra impressora.');
-});
+  const total = labels.reduce((sum, l) => sum + l.times, 0);
+  if (sent) toast(total > 1 ? `${total} etiquetas enviadas pra impressora.` : 'Enviado pra impressora.');
+}
+$('print').onclick = () => run(() => printLabels(allLabels()));
 $('pdf').onclick = () => run(async () => {
   const jobs = pdfJobs();
   const file = await window.api.save('pdf', jobs, $('layout').value);
   if (!file) return;
-  const qty = jobs[0].labels[0].qty;
+  const qty = wanted(jobs[0].labels[0]);
   if (jobs.length > 1) toast(`${jobs.length} PDFs salvos. A quantidade está no nome de cada um.`, { file });
   else toast(qty ? `PDF salvo. Imprima ${qty}x.` : 'PDF salvo. Confira a quantidade no arquivo.', { file });
 });
@@ -328,7 +369,14 @@ for (const id of ['size', 'cw', 'ch', 'dpmm']) {
   $(id).addEventListener('change', () => { showCustom(); files.forEach(convert); });
 }
 for (const id of SAVED) $(id).addEventListener('change', save);
-$('repeat').addEventListener('change', draw);
+$('repeat').addEventListener('change', () => {
+  // Trocar esta opção recomeça a quantidade de todas as etiquetas.
+  for (const f of files) {
+    f.wants.clear();
+    for (const l of f.labels) l.want = undefined;
+  }
+  draw();
+});
 
 async function start() {
   const saved = JSON.parse(localStorage.getItem('options') || '{}');

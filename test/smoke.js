@@ -59,7 +59,7 @@ app.whenReady().then(async () => {
     assert.equal(await count(), 4);
     assert.deepEqual(await js("[...document.querySelectorAll('.qty')].map((q) => q.textContent)"),
       ['Imprimir 5x', 'Imprimir 3x', 'Imprimir 12x', 'Imprimir 1x']);
-    assert.equal(await js("document.getElementById('print').textContent"), 'Imprimir 21 etiquetas');
+    assert.equal(await js("document.getElementById('print').textContent"), 'Imprimir tudo (21)');
     assert.equal(await js("document.querySelectorAll('.error').length"), 1);
     await shot('3-varias.png');
 
@@ -100,6 +100,40 @@ app.whenReady().then(async () => {
     await sleep(500);
     await until(ready);
     assert.deepEqual(await cards(), ['10 × 5 cm Imprimir 2x 800x400', '10 × 5 cm Imprimir 4x 800x400']);
+
+    // PQ 30 no arquivo, mas a pessoa quer 15, imprimindo só uma das etiquetas.
+    await js("document.getElementById('clear').click()");
+    const thirty = '^XA^PW800^LL400^FO40,40^A0N,60,60^FDTrinta^FS^PQ30^XZ\n^XA^FO40,40^A0N,60,60^FDOutra^FS^PQ8^XZ';
+    await drop([['trinta.txt', [...Buffer.from(thirty)]]]);
+    await sleep(500);
+    await until(ready);
+    const qtys = () => js("[...document.querySelectorAll('.qty')].map((q) => q.textContent)");
+    await js("(() => { const i = document.querySelector('.stepper input'); i.value = '15'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); })()");
+    assert.deepEqual(await qtys(), ['Imprimir 15x', 'Imprimir 8x']);
+    assert.equal(await js("document.querySelector('.pq').textContent"), 'No arquivo (PQ): 30');
+    assert.equal(await js("document.getElementById('print').textContent"), 'Imprimir tudo (23)');
+    await shot('6-quantidade.png');
+    let pages;
+    const realPrint = proto.print;
+    proto.print = function (_options, done) {
+      this.executeJavaScript('document.images.length').then((n) => { pages = n; done(true, ''); });
+    };
+    await js("document.getElementById('layout').value = 'exact'; document.getElementById('toast').className = ''; document.querySelector('.qty').click()");
+    await until("document.getElementById('toast').className !== ''");
+    proto.print = realPrint;
+    assert.equal(pages, 15);
+    // Mudar o tamanho mantém a quantidade escolhida e não traz de volta a etiqueta tirada.
+    await js("[...document.querySelectorAll('figcaption button')].at(-1).click()");
+    await js("(() => { const s = document.querySelector('.size'); s.value = '60x40'; s.dispatchEvent(new Event('change')); })()");
+    await sleep(500);
+    await until(ready);
+    assert.deepEqual(await qtys(), ['Imprimir 15x']);
+    await js("document.querySelector('.stepper button').click()");
+    assert.deepEqual(await qtys(), ['Imprimir 14x']);
+    await savePdf('exact', 'quatorze.pdf');
+    assert.equal(suggested, 'trinta - imprimir 14x.pdf');
+    await js("(() => { const r = document.getElementById('repeat'); r.value = 'one'; r.dispatchEvent(new Event('change')); })()");
+    assert.deepEqual(await qtys(), ['Imprimir 1x']);
 
     win.setSize(820, 600);
     await sleep(400);
